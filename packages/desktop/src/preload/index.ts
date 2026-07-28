@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { ElectronAPI, WslServersEvent } from "./types"
 import type { UpdaterState } from "@opencode-ai/app/updater"
+import type { CodexRuntimeEvent } from "@opencode-ai/app/codex/types"
 
 const updaterCallbacks = new Set<(state: UpdaterState) => void>()
 let updaterState: UpdaterState | undefined
@@ -55,6 +56,28 @@ const api: ElectronAPI = {
     },
     check: () => ipcRenderer.invoke("updater-check"),
     install: () => ipcRenderer.invoke("updater-install"),
+  },
+  codex: {
+    status: () => ipcRenderer.invoke("codex-status"),
+    connect: () => ipcRenderer.invoke("codex-connect"),
+    listThreads: (params) => ipcRenderer.invoke("codex-thread-list", params),
+    readThread: (threadId) => ipcRenderer.invoke("codex-thread-read", threadId),
+    startThread: (cwd) => ipcRenderer.invoke("codex-thread-start", cwd),
+    resumeThread: (threadId) => ipcRenderer.invoke("codex-thread-resume", threadId),
+    startTurn: (threadId, text, cwd) => ipcRenderer.invoke("codex-turn-start", threadId, text, cwd),
+    interruptTurn: (threadId, turnId) => ipcRenderer.invoke("codex-turn-interrupt", threadId, turnId),
+    respondApproval: (id, decision) => ipcRenderer.invoke("codex-respond-approval", id, decision),
+    respondUserInput: (id, answers) => ipcRenderer.invoke("codex-respond-user-input", id, answers),
+    stop: () => ipcRenderer.invoke("codex-stop"),
+    subscribe: async (callback) => {
+      const handler = (_: unknown, event: CodexRuntimeEvent) => callback(event)
+      ipcRenderer.on("codex-event", handler)
+      await ipcRenderer.invoke("codex-subscribe")
+      return () => {
+        ipcRenderer.removeListener("codex-event", handler)
+        void ipcRenderer.invoke("codex-unsubscribe")
+      }
+    },
   },
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),

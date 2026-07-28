@@ -7,6 +7,7 @@ import { Titlebar, type TitlebarUpdate } from "@/components/titlebar"
 import { usePlatform } from "@/context/platform"
 import { setNavigate } from "@/utils/notification-click"
 import { setV2Toast, ToastRegion } from "@/utils/toast"
+import { SpacesSidebar } from "@/components/spaces-sidebar"
 
 export default function NewLayout(props: ParentProps) {
   const platform = usePlatform()
@@ -35,6 +36,7 @@ export default function NewLayout(props: ParentProps) {
       }}
     >
       <Titlebar
+        hideTabs
         update={update}
         debugTools={
           import.meta.env.DEV
@@ -42,8 +44,11 @@ export default function NewLayout(props: ParentProps) {
             : undefined
         }
       />
-      <main class="flex-1 min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-strict">
-        <Suspense>{props.children}</Suspense>
+      <main class="flex-1 min-h-0 min-w-0 overflow-hidden flex items-start contain-strict">
+        <SpacesSidebar />
+        <div class="flex-1 self-stretch min-h-0 min-w-0 overflow-hidden flex flex-col">
+          <Suspense>{props.children}</Suspense>
+        </div>
       </main>
       {import.meta.env.DEV && state.debugTools && <DebugBar inline />}
       <TabsInfoPopup />

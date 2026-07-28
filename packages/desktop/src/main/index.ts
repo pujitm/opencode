@@ -45,6 +45,7 @@ import {
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
 import { registerWslIpcHandlers } from "./wsl/ipc"
+import { createCodexAppServer } from "./codex-app-server"
 import { spawnWslSidecar } from "./wsl/sidecar"
 import { migrate } from "./migrate"
 import { cleanupStoreFiles } from "./store-cleanup"
@@ -148,6 +149,8 @@ const main = Effect.gen(function* () {
   initializeOldLayoutEligibility(app.getPath("userData"))
   logger = initLogging()
   initCrashReporter()
+  const shellEnv = preferAppEnv(app.getPath("userData"))
+  const codex = createCodexAppServer({ logger, env: () => shellEnv ?? {} })
 
   const wslServers = createWslServersController(
     app.getVersion(),
@@ -166,6 +169,7 @@ const main = Effect.gen(function* () {
   )
   const stopSidecars = async () => {
     await killSidecar()
+    await codex.stop()
     wslServers.stopAll()
   }
   const relaunch = () => {
@@ -199,8 +203,6 @@ const main = Effect.gen(function* () {
     app.quit()
     return
   }
-
-  const shellEnv = preferAppEnv(app.getPath("userData"))
 
   app.on("second-instance", (_event: Event, argv: string[]) => {
     const urls = argv.filter((arg: string) => arg.startsWith("opencode://"))
@@ -296,6 +298,7 @@ const main = Effect.gen(function* () {
     checkAppExists: (appName) => checkAppExists(appName),
     resolveAppPath: async (appName) => resolveAppPath(appName),
     updater,
+    codex,
     showUpdater: () => showUpdaterDialog(updater, true),
     setBackgroundColor: (color) => setBackgroundColor(color),
     exportDebugLogs: () => exportDebugLogs(),

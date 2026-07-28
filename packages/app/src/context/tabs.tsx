@@ -12,6 +12,7 @@ import { sessionHref } from "@/utils/session-route"
 import { createTabMemory } from "./tab-memory"
 import { nextTabAfterClose, pushClosedTab, removeClosedTabs, takeClosedTab, type ClosedTab } from "./closed-tabs"
 import { createDraftPromptSession, type PromptModel } from "./prompt-state"
+import { openCodeDraftRef, openCodeSessionRef, useSpaces } from "./spaces"
 
 export type SessionTab = {
   type: "session"
@@ -54,6 +55,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
   gate: false,
   init: () => {
     const server = useServer()
+    const spaces = useSpaces()
     const platform = usePlatform()
     const fallback = server.key
     const [store, setStore, _, ready] = persisted(
@@ -150,6 +152,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
+      const ref =
+        tab.type === "draft" ? openCodeDraftRef(tab.server, tab.draftID) : openCodeSessionRef(tab.server, tab.sessionId)
+      spaces.select(spaces.assignment(ref))
       setRecentKey(tabKey(tab))
       navigate(href)
     }
@@ -176,11 +181,16 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       memory.remove(key)
       removeInfo(key)
       if (draftID) removeDraftPersisted(draftID)
+      if (draftID) spaces.unassign(openCodeDraftRef(tab.server, draftID))
     }
 
     const actions = {
       addSessionTab: (tab: Omit<SessionTab, "type">) => {
         const next = { type: "session" as const, ...tab }
+        const ref = openCodeSessionRef(next.server, next.sessionId)
+        const assigned = spaces.assignments()[ref]
+        if (assigned) spaces.select(assigned)
+        else spaces.assign(ref, spaces.active().id)
         const existing = store.find((item) => tabKey(item) === tabKey(next))
         if (existing) return existing
         void startTransition(() => {
@@ -211,6 +221,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, model?: PromptModel) {
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
+        spaces.assign(openCodeDraftRef(tab.server, draftID), spaces.active().id)
         memory.ensure(tabKey(tab), "prompt", () => createDraftPromptSession(draftID, { prompt, model }))
         await startTransition(() => {
           setStore(
@@ -235,6 +246,10 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         // after its backing draft tab has been removed from the store.
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
+        const draft = store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+        if (draft) {
+          spaces.transfer(openCodeDraftRef(draft.server, draftID), openCodeSessionRef(next.server, next.sessionId))
+        }
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -294,7 +309,10 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         for (const key of removed) memory.remove(key)
         for (const key of removed) removeInfo(key)
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
-        for (const draftID of drafts) removeDraftPersisted(draftID)
+        for (const draftID of drafts) {
+          removeDraftPersisted(draftID)
+          spaces.unassign(openCodeDraftRef(key, draftID))
+        }
         if (server.key === key) navigate("/")
       },
       removeSessions: (input: SessionTabsRemovedDetail) => {
