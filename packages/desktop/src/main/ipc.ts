@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process"
 import { stat } from "node:fs/promises"
-import { basename } from "node:path"
+import { basename, isAbsolute } from "node:path"
 import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, shell } from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@opencode-ai/app/desktop-menu"
+import type { CodexModelSelection, CodexTurnInput } from "@opencode-ai/app/codex/types"
 
 import type { FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
@@ -13,6 +14,7 @@ import { getStore, removeStoreFileIfEmpty } from "./store"
 import { getPinchZoomEnabled, getWindowID, setPinchZoomEnabled, setTitlebar, updateTitlebar } from "./windows"
 import type { UpdaterController } from "./updater-controller"
 import { createUpdaterSubscriptions } from "./updater-subscriptions"
+import type { createCodexAppServer } from "./codex-app-server"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -20,6 +22,15 @@ const pickerFilters = (ext?: string[]) => {
 }
 
 const pickedFiles = createPickedFileAuthorizations()
+const CODEX_APPROVAL_POLICY = {
+  granular: {
+    sandbox_approval: true,
+    rules: true,
+    skill_approval: false,
+    request_permissions: false,
+    mcp_elicitations: false,
+  },
+} as const
 
 type Deps = {
   killSidecar: () => Promise<void> | void
@@ -37,6 +48,7 @@ type Deps = {
   checkAppExists: (appName: string) => Promise<boolean> | boolean
   resolveAppPath: (appName: string) => Promise<string | null>
   updater: UpdaterController
+  codex: ReturnType<typeof createCodexAppServer>
   showUpdater: () => Promise<void> | void
   setBackgroundColor: (color: string) => void
   exportDebugLogs: () => Promise<string>
@@ -80,6 +92,123 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("updater-unsubscribe", (event) => updaterSubscriptions.delete(event.sender.id))
   ipcMain.handle("updater-check", () => deps.updater.check())
   ipcMain.handle("updater-install", () => deps.updater.install())
+  const codexSubscriptions = new Map<number, () => void>()
+  app.once("will-quit", () => {
+    codexSubscriptions.forEach((unsubscribe) => unsubscribe())
+    codexSubscriptions.clear()
+  })
+  ipcMain.handle("codex-status", () => deps.codex.status())
+  ipcMain.handle("codex-connect", () => deps.codex.start())
+  ipcMain.handle(
+    "codex-thread-list",
+    (
+      _event: IpcMainInvokeEvent,
+      params?: {
+        cursor?: string
+        limit?: number
+        searchTerm?: string
+      },
+    ) => {
+      const limit = Math.min(Math.max(params?.limit ?? 100, 1), 200)
+      return deps.codex.request("thread/list", {
+        limit,
+        cursor: params?.cursor,
+        searchTerm: params?.searchTerm?.slice(0, 500),
+      })
+    },
+  )
+  ipcMain.handle("codex-model-list", () =>
+    deps.codex.request("model/list", {
+      limit: 100,
+      includeHidden: false,
+    }),
+  )
+  ipcMain.handle("codex-thread-read", async (_event: IpcMainInvokeEvent, threadId: string) => {
+    const id = requireCodexID(threadId)
+    return deps.codex.request("thread/read", { threadId: id, includeTurns: true }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!message.includes("not materialized yet") && !message.includes("before first user message")) throw error
+      return deps.codex.request("thread/read", { threadId: id, includeTurns: false })
+    })
+  })
+  ipcMain.handle(
+    "codex-thread-start",
+    (_event: IpcMainInvokeEvent, cwd?: string, selection?: CodexModelSelection) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("thread/start", {
+        cwd: requireCodexCwd(cwd),
+        model: model?.model,
+        modelProvider: model?.modelProvider,
+        serviceName: "opencode_arc",
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
+  )
+  ipcMain.handle(
+    "codex-thread-resume",
+    (_event: IpcMainInvokeEvent, threadId: string, selection?: CodexModelSelection) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("thread/resume", {
+        threadId: requireCodexID(threadId),
+        model: model?.model,
+        modelProvider: model?.modelProvider,
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
+  )
+  ipcMain.handle(
+    "codex-turn-start",
+    (
+      _event: IpcMainInvokeEvent,
+      threadId: string,
+      input: CodexTurnInput[],
+      cwd?: string,
+      selection?: CodexModelSelection,
+    ) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("turn/start", {
+        threadId: requireCodexID(threadId),
+        input: requireCodexTurnInput(input),
+        cwd: requireCodexCwd(cwd),
+        model: model?.model,
+        effort: model?.effort,
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
+  )
+  ipcMain.handle("codex-turn-interrupt", (_event: IpcMainInvokeEvent, threadId: string, turnId: string) =>
+    deps.codex.request("turn/interrupt", { threadId: requireCodexID(threadId), turnId: requireCodexID(turnId) }),
+  )
+  ipcMain.handle(
+    "codex-respond-approval",
+    (_event: IpcMainInvokeEvent, id: number | string, decision: "accept" | "acceptForSession" | "decline" | "cancel") =>
+      deps.codex.respondApproval(id, decision),
+  )
+  ipcMain.handle(
+    "codex-respond-user-input",
+    (_event: IpcMainInvokeEvent, id: number | string, answers: Record<string, string[]>) =>
+      deps.codex.respondUserInput(id, requireCodexAnswers(answers)),
+  )
+  ipcMain.handle("codex-stop", () => deps.codex.stop())
+  ipcMain.handle("codex-subscribe", (event) => {
+    const id = event.sender.id
+    codexSubscriptions.get(id)?.()
+    codexSubscriptions.set(
+      id,
+      deps.codex.subscribe((message) => {
+        if (event.sender.isDestroyed()) return codexSubscriptions.delete(id)
+        event.sender.send("codex-event", message)
+      }),
+    )
+    event.sender.once("destroyed", () => {
+      codexSubscriptions.get(id)?.()
+      codexSubscriptions.delete(id)
+    })
+  })
+  ipcMain.handle("codex-unsubscribe", (event) => {
+    codexSubscriptions.get(event.sender.id)?.()
+    codexSubscriptions.delete(event.sender.id)
+  })
   ipcMain.handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
   ipcMain.handle("export-debug-logs", () => deps.exportDebugLogs())
   ipcMain.handle("set-force-focus", (event: IpcMainInvokeEvent, enabled: boolean) =>
@@ -276,4 +405,98 @@ export function sendMenuCommand(win: BrowserWindow, id: string) {
 
 export function sendDeepLinks(win: BrowserWindow, urls: string[]) {
   win.webContents.send("deep-link", urls)
+}
+
+function requireCodexID(value: string) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 200) throw new Error("Invalid Codex identifier")
+  return value
+}
+
+function requireCodexCwd(value?: string) {
+  if (value === undefined) return
+  if (typeof value !== "string" || !isAbsolute(value)) throw new Error("Codex working directory must be absolute")
+  return value
+}
+
+function requireCodexModelSelection(value: unknown): CodexModelSelection | undefined {
+  if (value === undefined) return
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Codex model selection")
+  const selection = value as Record<string, unknown>
+  const read = (key: "model" | "modelProvider" | "effort") => {
+    const item = selection[key]
+    if (item === undefined) return
+    if (typeof item !== "string" || item.length === 0 || item.length > 200) {
+      throw new Error("Invalid Codex model selection")
+    }
+    return item
+  }
+  return {
+    model: read("model"),
+    modelProvider: read("modelProvider"),
+    effort: read("effort"),
+  }
+}
+
+function requireCodexTurnInput(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) throw new Error("Invalid Codex prompt")
+  let textLength = 0
+  let meaningful = false
+  const result = value.map((item): Record<string, unknown> => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Invalid Codex prompt item")
+    const input = item as Record<string, unknown>
+    if (input.type === "text") {
+      if (typeof input.text !== "string") throw new Error("Invalid Codex prompt text")
+      textLength += input.text.length
+      if (textLength > 1_000_000) throw new Error("Codex prompt is too large")
+      if (input.text.trim()) meaningful = true
+      return { type: "text", text: input.text, text_elements: [] }
+    }
+    if (input.type === "localImage") {
+      if (typeof input.path !== "string" || !isAbsolute(input.path) || input.path.length > 10_000) {
+        throw new Error("Invalid Codex image path")
+      }
+      meaningful = true
+      return { type: "localImage", path: input.path }
+    }
+    if (input.type === "image") {
+      if (
+        typeof input.url !== "string" ||
+        input.url.length > 20_000_000 ||
+        (!input.url.startsWith("data:image/") && !input.url.startsWith("https://") && !input.url.startsWith("http://"))
+      ) {
+        throw new Error("Invalid Codex image URL")
+      }
+      meaningful = true
+      return { type: "image", url: input.url }
+    }
+    throw new Error("Unsupported Codex prompt item")
+  })
+  if (!meaningful) throw new Error("Codex prompt cannot be empty")
+  return result
+}
+
+function requireCodexAnswers(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Codex answers")
+  const entries = Object.entries(value)
+  if (entries.length === 0 || entries.length > 20) throw new Error("Invalid Codex answers")
+  return Object.fromEntries(
+    entries.map(([questionID, answers]) => {
+      if (
+        !questionID ||
+        questionID.length > 500 ||
+        !Array.isArray(answers) ||
+        answers.length === 0 ||
+        answers.length > 20
+      ) {
+        throw new Error("Invalid Codex answer")
+      }
+      return [
+        questionID,
+        answers.map((answer) => {
+          if (typeof answer !== "string" || answer.length > 100_000) throw new Error("Invalid Codex answer")
+          return answer
+        }),
+      ]
+    }),
+  )
 }

@@ -7,10 +7,15 @@ import { SessionFollowupDock } from "@/pages/session/composer/session-followup-d
 import { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
+import type { QuestionAnswer, QuestionRequest } from "@opencode-ai/sdk/v2"
 
 export function SessionComposerRegion(props: {
   controller: SessionComposerRegionController
   promptInput: JSX.Element
+  question?: {
+    onReply: (request: QuestionRequest, answers: QuestionAnswer[]) => Promise<void>
+    onReject: (request: QuestionRequest) => Promise<void>
+  }
 }) {
   const language = useLanguage()
   const controller = props.controller
@@ -37,11 +42,19 @@ export function SessionComposerRegion(props: {
         }}
       >
         <Show when={controller.state.questionRequest()} keyed>
-          {(request) => (
-            <div>
-              <SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />
-            </div>
-          )}
+          {(request) => {
+            const question = props.question
+            return (
+              <div>
+                <SessionQuestionDock
+                  request={request}
+                  onSubmit={controller.onResponseSubmit}
+                  onReply={question ? (answers) => question.onReply(request, answers) : undefined}
+                  onReject={question ? () => question.onReject(request) : undefined}
+                />
+              </div>
+            )
+          }}
         </Show>
 
         <Show when={controller.state.permissionRequest()} keyed>

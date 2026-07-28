@@ -1,5 +1,6 @@
 import type { useLocal } from "@/context/local"
 import type { Prompt, usePrompt } from "@/context/prompt"
+import type { Accessor } from "solid-js"
 import type { PromptInputHistory } from "./history-store"
 import type { FollowupDraft } from "./submit"
 
@@ -8,6 +9,7 @@ export type PromptInputState = ReturnType<typeof usePrompt>
 export type PromptInputSubmission = {
   abort: () => Promise<void> | void
   handleSubmit: (event: Event) => Promise<void> | void
+  working?: Accessor<boolean>
 }
 
 export type PromptInputControls = {

@@ -12,7 +12,7 @@ import { useSettings } from "@/context/settings"
 import { Link } from "../link"
 import { SettingsListV2 } from "./parts/list"
 import { SettingsRowV2 } from "./parts/row"
-import { LayoutRetirementNotice, LayoutTransitionToggle } from "./interface-transition"
+import { LayoutRetirementNotice, LayoutTransitionSelect } from "./interface-transition"
 import {
   createAppearanceSettingsController,
   createPermissionScopeController,
@@ -300,14 +300,15 @@ export const SettingsGeneralV2: Component<{
   }
 
   const InterfaceSection = () => (
-    <LayoutTransitionToggle
-      title={language.t("settings.general.row.newInterface.title")}
+    <LayoutTransitionSelect
+      title="Interface layout"
       badge={language.t("settings.general.row.newInterface.badge")}
-      description={language.t("settings.general.row.newInterface.description")}
-      checked={settings.general.newLayoutDesigns()}
-      onChange={(checked) => {
-        settings.general.setNewLayoutDesigns(checked)
-        if (checked) return
+      description="Choose how projects and tasks are organized."
+      value={settings.general.layoutVariant()}
+      includeLegacy={settings.general.layoutTransitionAvailable() || settings.general.layoutVariant() === "legacy"}
+      onChange={(value) => {
+        settings.general.setLayoutVariant(value)
+        if (value !== "legacy") return
         void import("@/components/dialog-settings").then((module) => {
           void dialog.show(() => <module.DialogSettings />)
         })
@@ -542,9 +543,7 @@ export const SettingsGeneralV2: Component<{
       </div>
 
       <div class="settings-v2-tab-body">
-        <Show when={settings.general.layoutTransitionAvailable()}>
-          <InterfaceSection />
-        </Show>
+        <InterfaceSection />
 
         <Show when={settings.general.newInterfaceNoticeVisible()}>
           <InterfaceNoticeSection />

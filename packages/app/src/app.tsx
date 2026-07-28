@@ -39,6 +39,7 @@ import {
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { createMediaQuery } from "@solid-primitives/media"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
 import { FileProvider } from "@/context/file"
@@ -61,6 +62,10 @@ import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
+import FlatSidebarLayout from "@/pages/layout-flat-sidebar"
+import { CodexPage } from "@/pages/codex"
+import { CodexProvider } from "@/codex/context"
+import { SpacesProvider } from "@/context/spaces"
 import { ErrorPage } from "./pages/error"
 import { useCheckServerHealth } from "./utils/server-health"
 import { legacySessionHref, legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -294,6 +299,7 @@ function BodyDesignClass() {
 
     const enabled = settings.general.newLayoutDesigns()
     document.body.toggleAttribute("data-new-layout", enabled)
+    document.body.dataset.layoutVariant = settings.general.layoutVariant()
     document.body.classList.toggle("text-12-regular", !enabled)
     document.body.classList.toggle("font-(family-name:--font-family-text)", enabled)
     document.body.classList.toggle("text-[13px]", enabled)
@@ -364,12 +370,21 @@ function LegacyServerScopedShell(props: ServerScopedShellProps) {
 }
 
 function NewAppLayout(props: ParentProps<{ serverScoped?: JSX.Element }>) {
+  const settings = useSettings()
+  const compact = createMediaQuery("(max-width: 767px)")
   return (
-    <SelectedServerProviders>
-      <ServerScopedProviders serverScoped={props.serverScoped}>
-        <NewLayout>{props.children}</NewLayout>
-      </ServerScopedProviders>
-    </SelectedServerProviders>
+    <CodexProvider>
+      <SelectedServerProviders>
+        <ServerScopedProviders serverScoped={props.serverScoped}>
+          <Show
+            when={settings.general.layoutVariant() === "flat-sidebar" && !compact()}
+            fallback={<NewLayout>{props.children}</NewLayout>}
+          >
+            <FlatSidebarLayout>{props.children}</FlatSidebarLayout>
+          </Show>
+        </ServerScopedProviders>
+      </SelectedServerProviders>
+    </CodexProvider>
   )
 }
 
@@ -576,11 +591,11 @@ export function AppInterface(props: {
     >
       <GlobalProvider>
         <SettingsProvider>
-          <ConnectionGate disableHealthCheck={props.disableHealthCheck} startup={props.startup}>
-            <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
-              <Dynamic
-                component={props.router ?? Router}
-                root={(routerProps) => (
+          <Show when={useSettings().general.layoutVariant()} keyed>
+            <Dynamic
+              component={props.router ?? Router}
+              root={(routerProps) => (
+                <SpacesProvider>
                   <TabsProvider>
                     <PermissionProvider>
                       <NotificationProvider>
@@ -592,47 +607,62 @@ export function AppInterface(props: {
                       </NotificationProvider>
                     </PermissionProvider>
                   </TabsProvider>
-                )}
-              >
-                <Routes serverScoped={props.serverScoped} />
-              </Dynamic>
-            </Show>
-          </ConnectionGate>
+                </SpacesProvider>
+              )}
+            >
+              <Routes
+                serverScoped={props.serverScoped}
+                disableHealthCheck={props.disableHealthCheck}
+                startup={props.startup}
+              />
+            </Dynamic>
+          </Show>
         </SettingsProvider>
       </GlobalProvider>
     </ServerProvider>
   )
 }
 
-function Routes(props: { serverScoped?: JSX.Element }) {
+function Routes(props: { serverScoped?: JSX.Element; disableHealthCheck?: boolean; startup?: Promise<void> }) {
   const settings = useSettings()
 
   return (
     <>
+      <Show when={settings.general.layoutVariant() === "flat-sidebar"}>
+        <Route path="/codex/:id?" component={CodexPage} />
+      </Show>
       <Route
         component={(routeProps) => (
-          <LegacyServerLayout serverScoped={props.serverScoped}>{routeProps.children}</LegacyServerLayout>
+          <ConnectionGate disableHealthCheck={props.disableHealthCheck} startup={props.startup}>
+            {routeProps.children}
+          </ConnectionGate>
         )}
       >
-        <Show when={!settings.general.newLayoutDesigns()}>
-          {
-            <>
-              <Route path="/" component={LegacyHome} />
-              <Route path="/server/:serverKey/session/:id" component={LegacyTargetSessionRoute} />
-            </>
-          }
-        </Show>
-        <Route path="/:dir" component={DirectoryLayout}>
-          <Route path="/" component={() => <Navigate href="session" />} />
-          <Route path="/session/:id?" component={SessionRoute} />
+        <Route
+          component={(routeProps) => (
+            <LegacyServerLayout serverScoped={props.serverScoped}>{routeProps.children}</LegacyServerLayout>
+          )}
+        >
+          <Show when={!settings.general.newLayoutDesigns()}>
+            {
+              <>
+                <Route path="/" component={LegacyHome} />
+                <Route path="/server/:serverKey/session/:id" component={LegacyTargetSessionRoute} />
+              </>
+            }
+          </Show>
+          <Route path="/:dir" component={DirectoryLayout}>
+            <Route path="/" component={() => <Navigate href="session" />} />
+            <Route path="/session/:id?" component={SessionRoute} />
+          </Route>
         </Route>
+        <Show when={settings.general.newLayoutDesigns()}>
+          <Route path="/" component={NewHome} />
+          <Route path="/:dir/session/:id" component={NewLayoutLegacySessionRedirect} />
+          <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />
+        </Show>
+        <Route path="/new-session" component={DraftRoute} />
       </Route>
-      <Show when={settings.general.newLayoutDesigns()}>
-        <Route path="/" component={NewHome} />
-        <Route path="/:dir/session/:id" component={NewLayoutLegacySessionRedirect} />
-        <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />
-      </Show>
-      <Route path="/new-session" component={DraftRoute} />
     </>
   )
 }

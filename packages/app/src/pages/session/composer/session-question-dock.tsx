@@ -61,7 +61,12 @@ function Option(props: {
   )
 }
 
-export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit: () => void }> = (props) => {
+export const SessionQuestionDock: Component<{
+  request: QuestionRequest
+  onSubmit: () => void
+  onReply?: (answers: QuestionAnswer[]) => Promise<void>
+  onReject?: () => Promise<void>
+}> = (props) => {
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const language = useLanguage()
@@ -224,6 +229,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
 
   const replyMutation = useMutation(() => ({
     mutationFn: (answers: QuestionAnswer[]) =>
+      props.onReply?.(answers) ??
       sdk().api.question.reply({ sessionID: props.request.sessionID, requestID: props.request.id, answers }),
     onMutate: () => {
       props.onSubmit()
@@ -236,7 +242,9 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
   }))
 
   const rejectMutation = useMutation(() => ({
-    mutationFn: () => sdk().api.question.reject({ sessionID: props.request.sessionID, requestID: props.request.id }),
+    mutationFn: () =>
+      props.onReject?.() ??
+      sdk().api.question.reject({ sessionID: props.request.sessionID, requestID: props.request.id }),
     onMutate: () => {
       props.onSubmit()
     },
