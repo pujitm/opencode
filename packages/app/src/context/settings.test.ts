@@ -6,6 +6,7 @@ import {
   maximumSunsetTimeout,
   newLayoutDesignsDefault,
   nextSunsetCheckDelay,
+  resolveLayoutVariant,
   resolveNewLayoutDesigns,
   shouldDisplayTabsToast,
   shouldEnableNewLayout,
@@ -34,6 +35,14 @@ describe("layout transition", () => {
     expect(resolveNewLayoutDesigns(false, false, true)).toBe(false)
     expect(resolveNewLayoutDesigns(false, undefined, false)).toBe(false)
     expect(resolveNewLayoutDesigns(false, undefined, true)).toBe(true)
+  })
+
+  test("layers the flat sidebar over the current layout without changing legacy migration", () => {
+    expect(resolveLayoutVariant(false, undefined)).toBe("legacy")
+    expect(resolveLayoutVariant(true, undefined)).toBe("current")
+    expect(resolveLayoutVariant(true, "current")).toBe("current")
+    expect(resolveLayoutVariant(true, "flat-sidebar")).toBe("flat-sidebar")
+    expect(resolveLayoutVariant(false, "flat-sidebar")).toBe("legacy")
   })
 
   test("sunset replaces the toggle with a dismissible notice", () => {

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { LayoutRetirementNotice, LayoutTransitionToggle } from "./interface-transition"
+import { LayoutRetirementNotice, LayoutTransitionSelect } from "./interface-transition"
 
 const copy = {
   title: "New layout",
@@ -16,16 +16,17 @@ function Frame(props) {
   return <div class="w-[640px] max-w-full">{props.children}</div>
 }
 
-function ToggleExample(props) {
-  const [state, setState] = createStore({ checked: props.checked })
+function SelectExample(props) {
+  const [state, setState] = createStore({ value: props.value })
   return (
     <Frame>
-      <LayoutTransitionToggle
+      <LayoutTransitionSelect
         title={copy.title}
         badge={copy.badge}
         description={copy.description}
-        checked={state.checked}
-        onChange={(checked) => setState("checked", checked)}
+        value={state.value}
+        includeLegacy
+        onChange={(value) => setState("value", value)}
       />
     </Frame>
   )
@@ -50,15 +51,15 @@ function NoticeExample() {
 export default {
   title: "App/Settings/Layout transition",
   id: "app-settings-layout-transition",
-  component: LayoutTransitionToggle,
+  component: LayoutTransitionSelect,
 }
 
 export const NewLayoutEnabled = {
-  render: () => <ToggleExample checked />,
+  render: () => <SelectExample value="current" />,
 }
 
 export const PreviousLayoutEnabled = {
-  render: () => <ToggleExample checked={false} />,
+  render: () => <SelectExample value="legacy" />,
 }
 
 export const PreviousLayoutRetired = {
@@ -68,8 +69,9 @@ export const PreviousLayoutRetired = {
 export const AllStates = {
   render: () => (
     <div class="flex flex-col gap-8">
-      <ToggleExample checked />
-      <ToggleExample checked={false} />
+      <SelectExample value="current" />
+      <SelectExample value="flat-sidebar" />
+      <SelectExample value="legacy" />
       <NoticeExample />
     </div>
   ),

@@ -23,7 +23,7 @@ type SpacesView = {
 export const DEFAULT_SPACE_ID = "inbox"
 export const DEFAULT_SPACE: Space = {
   id: DEFAULT_SPACE_ID,
-  name: "Inbox",
+  name: "Work",
   color: "#7c6df2",
 }
 

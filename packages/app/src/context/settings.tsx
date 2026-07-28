@@ -19,6 +19,8 @@ export interface SoundSettings {
   errors: string
 }
 
+export type LayoutVariant = "legacy" | "current" | "flat-sidebar"
+
 export interface Settings {
   general: {
     autoSave: boolean
@@ -35,6 +37,7 @@ export interface Settings {
     showCustomAgents: boolean
     mobileTitlebarPosition: "top" | "bottom"
     newLayoutDesigns?: boolean
+    layoutVariant?: LayoutVariant
     layoutTransitionEligible?: boolean
     newInterfaceNoticeDismissed?: boolean
     shouldDisplayTabsToast?: boolean
@@ -123,6 +126,11 @@ export function nextSunsetCheckDelay(sunset: number, now: number) {
 export function resolveNewLayoutDesigns(retired: boolean, preference: boolean | undefined, fallback = true) {
   if (retired) return true
   return preference ?? fallback
+}
+
+export function resolveLayoutVariant(newLayoutDesigns: boolean, preference: LayoutVariant | undefined): LayoutVariant {
+  if (!newLayoutDesigns) return "legacy"
+  return preference === "flat-sidebar" ? preference : "current"
 }
 
 const monoFallback =
@@ -270,6 +278,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         layoutTransitionEligible() ? legacyNewLayoutDesignsDefault : newLayoutDesignsDefault,
       )
     })
+    const layoutVariant = createMemo(() => resolveLayoutVariant(newLayoutDesigns(), store.general?.layoutVariant))
     const visible = (preference: () => boolean) => createMemo(() => !newLayoutDesigns() || preference())
 
     if (sunset && !oldInterfaceRetired()) {
@@ -418,6 +427,15 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
           const next = oldInterfaceRetired() ? true : value
           if (newLayoutDesigns() === next) return
           setStore("general", "newLayoutDesigns", next)
+          if (!next) setStore("general", "layoutVariant", undefined)
+          if (typeof window !== "undefined") setTimeout(() => window.location.reload())
+        },
+        layoutVariant,
+        setLayoutVariant(value: LayoutVariant) {
+          const next = value === "legacy" && oldInterfaceRetired() ? "current" : value
+          if (layoutVariant() === next) return
+          setStore("general", "newLayoutDesigns", next !== "legacy")
+          setStore("general", "layoutVariant", next === "flat-sidebar" ? next : undefined)
           if (typeof window !== "undefined") setTimeout(() => window.location.reload())
         },
         layoutTransitionClassified,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { DEFAULT_SPACE_ID, openCodeDraftRef, openCodeSessionRef, repairSpaces, repairSpacesView } from "./spaces"
+import { DEFAULT_SPACE, DEFAULT_SPACE_ID, openCodeDraftRef, openCodeSessionRef, repairSpaces, repairSpacesView } from "./spaces"
 
 describe("spaces persistence repair", () => {
   test("adds the default space to older data", () => {
@@ -50,7 +50,7 @@ describe("spaces persistence repair", () => {
 
   test("recovers invalid top-level persistence", () => {
     expect(repairSpaces(null)).toEqual({
-      items: [{ id: DEFAULT_SPACE_ID, name: "Inbox", color: "#7c6df2" }],
+      items: [DEFAULT_SPACE],
       assignments: {},
     })
     expect(repairSpacesView(null)).toEqual({

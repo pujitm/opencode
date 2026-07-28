@@ -39,6 +39,7 @@ import {
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { createMediaQuery } from "@solid-primitives/media"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
 import { FileProvider } from "@/context/file"
@@ -61,6 +62,7 @@ import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
+import FlatSidebarLayout from "@/pages/layout-flat-sidebar"
 import { CodexPage } from "@/pages/codex"
 import { CodexProvider } from "@/codex/context"
 import { SpacesProvider } from "@/context/spaces"
@@ -297,6 +299,7 @@ function BodyDesignClass() {
 
     const enabled = settings.general.newLayoutDesigns()
     document.body.toggleAttribute("data-new-layout", enabled)
+    document.body.dataset.layoutVariant = settings.general.layoutVariant()
     document.body.classList.toggle("text-12-regular", !enabled)
     document.body.classList.toggle("font-(family-name:--font-family-text)", enabled)
     document.body.classList.toggle("text-[13px]", enabled)
@@ -367,11 +370,18 @@ function LegacyServerScopedShell(props: ServerScopedShellProps) {
 }
 
 function NewAppLayout(props: ParentProps<{ serverScoped?: JSX.Element }>) {
+  const settings = useSettings()
+  const compact = createMediaQuery("(max-width: 767px)")
   return (
     <CodexProvider>
       <SelectedServerProviders>
         <ServerScopedProviders serverScoped={props.serverScoped}>
-          <NewLayout>{props.children}</NewLayout>
+          <Show
+            when={settings.general.layoutVariant() === "flat-sidebar" && !compact()}
+            fallback={<NewLayout>{props.children}</NewLayout>}
+          >
+            <FlatSidebarLayout>{props.children}</FlatSidebarLayout>
+          </Show>
         </ServerScopedProviders>
       </SelectedServerProviders>
     </CodexProvider>
@@ -581,7 +591,7 @@ export function AppInterface(props: {
     >
       <GlobalProvider>
         <SettingsProvider>
-          <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
+          <Show when={useSettings().general.layoutVariant()} keyed>
             <Dynamic
               component={props.router ?? Router}
               root={(routerProps) => (
@@ -618,7 +628,7 @@ function Routes(props: { serverScoped?: JSX.Element; disableHealthCheck?: boolea
 
   return (
     <>
-      <Show when={settings.general.newLayoutDesigns()}>
+      <Show when={settings.general.layoutVariant() === "flat-sidebar"}>
         <Route path="/codex/:id?" component={CodexPage} />
       </Show>
       <Route
