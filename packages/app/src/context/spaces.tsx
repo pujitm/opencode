@@ -24,10 +24,10 @@ export const DEFAULT_SPACE_ID = "inbox"
 export const DEFAULT_SPACE: Space = {
   id: DEFAULT_SPACE_ID,
   name: "Work",
-  color: "#7c6df2",
+  color: "#fab283",
 }
 
-const colors = ["#7c6df2", "#2e9d73", "#d97745", "#3d82d3", "#c65a82", "#8b6b4f"]
+const colors = ["#fab283", "#3250df", "#2eaf5a", "#623be2", "#c65a82", "#8b6b4f"]
 
 export function openCodeSessionRef(server: string, sessionID: string) {
   return `opencode:${server}:${sessionID}`
@@ -186,7 +186,12 @@ export function repairSpaces(value: unknown) {
           typeof space.color === "string",
       )
     : []
-  const withDefault = items.some((space) => space.id === DEFAULT_SPACE_ID) ? items : [DEFAULT_SPACE, ...items]
+  const withDefault = (items.some((space) => space.id === DEFAULT_SPACE_ID) ? items : [DEFAULT_SPACE, ...items]).map(
+    (space) =>
+      space.id === DEFAULT_SPACE_ID && space.color.toLowerCase() === "#7c6df2"
+        ? { ...space, color: DEFAULT_SPACE.color }
+        : space,
+  )
   const ids = new Set(withDefault.map((space) => space.id))
   const assignments =
     input.assignments && typeof input.assignments === "object" && !Array.isArray(input.assignments)

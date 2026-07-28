@@ -1,3 +1,10 @@
+import {
+  PromptInputV2,
+  PromptInputV2Select,
+  type PromptInputV2PersistedState,
+} from "@opencode-ai/session-ui/v2/prompt-input"
+import { createPromptInputV2Controller } from "@opencode-ai/session-ui/v2/prompt-input/interaction"
+import { createPromptInputV2Store } from "@opencode-ai/session-ui/v2/prompt-input/store"
 import { Icon } from "@opencode-ai/ui/icon"
 import { useNavigate, useParams } from "@solidjs/router"
 import { createEffect, createMemo, For, Show, untrack } from "solid-js"
@@ -22,13 +29,36 @@ export function CodexPage() {
   const navigate = useNavigate()
   const [state, setState] = createStore({
     thread: undefined as CodexThread | undefined,
-    prompt: "",
     cwd: "",
     loading: false,
     sending: false,
     stream: "",
     turnID: undefined as string | undefined,
     error: undefined as string | undefined,
+  })
+  const [promptState, setPromptState] = createStore<PromptInputV2PersistedState>({
+    prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+    cursor: 0,
+    context: { items: [] },
+  })
+  const promptStore = createPromptInputV2Store([promptState, setPromptState])
+  const promptController = createPromptInputV2Controller({
+    store: [promptState, setPromptState],
+    identity: () => params.id,
+    commands: () => [],
+    context: () => [],
+    searchContextFiles: () => [],
+    view: {
+      placeholder: () => (params.id ? "Continue this Codex task…" : "What should Codex work on?"),
+      submit: {
+        stopping: () => state.sending && Boolean(state.turnID),
+        working: () => state.sending,
+        onSubmit: () => void send(),
+        onStop: () => {
+          if (params.id && state.turnID) void codex.interrupt(params.id, state.turnID)
+        },
+      },
+    },
   })
   let eventSequence = 0
   let loadVersion = 0
@@ -47,9 +77,9 @@ export function CodexPage() {
     const id = params.id
     const version = ++loadVersion
     const activeTurn = id ? untrack(() => codex.activeTurn(id)) : undefined
+    promptStore.reset()
     setState({
       thread: undefined,
-      prompt: "",
       cwd: "",
       loading: Boolean(id),
       sending: activeTurn !== undefined,
@@ -124,11 +154,12 @@ export function CodexPage() {
   }
 
   async function send() {
-    const prompt = state.prompt.trim()
+    const prompt = promptController.value().trim()
     if (!prompt || state.sending || state.loading) return
     const routeThreadID = params.id
     if (routeThreadID) codex.markActive(routeThreadID)
-    setState({ sending: true, error: undefined, prompt: "", stream: "" })
+    promptStore.reset()
+    setState({ sending: true, error: undefined, stream: "" })
 
     const thread = await (async () => {
       if (routeThreadID) {
@@ -136,13 +167,12 @@ export function CodexPage() {
       }
       const created = await codex.start(state.cwd || undefined)
       codex.markActive(created.id)
-      spaces.assign(codexThreadRef(created.id), spaces.active().id)
       setState("thread", reconcile(created))
-      navigate(`/codex/${created.id}`)
       return created
     })().catch((error) => {
       if (routeThreadID) codex.clearActive(routeThreadID)
       if (params.id === routeThreadID) {
+        promptStore.setText(prompt)
         setState({
           sending: false,
           error: error instanceof Error ? error.message : String(error),
@@ -154,7 +184,8 @@ export function CodexPage() {
 
     const response = await codex.turn(thread.id, prompt, thread.cwd || undefined).catch((error) => {
       codex.clearActive(thread.id)
-      if (params.id === thread.id) {
+      if (params.id === routeThreadID) {
+        promptStore.setText(prompt)
         setState({
           sending: false,
           error: error instanceof Error ? error.message : String(error),
@@ -162,6 +193,11 @@ export function CodexPage() {
       }
       return undefined
     })
+    if (!response) return
+    if (!routeThreadID) {
+      spaces.assign(codexThreadRef(thread.id), spaces.active().id)
+      navigate(`/codex/${thread.id}`)
+    }
     if (response?.turn.id) {
       codex.markActive(thread.id, response.turn.id)
       if (params.id === thread.id) setState("turnID", response.turn.id)
@@ -182,17 +218,6 @@ export function CodexPage() {
             {state.thread?.cwd || state.cwd || "Choose a project"}
           </div>
         </div>
-        <span
-          class="rounded-full px-2 py-1 text-11-medium"
-          classList={{
-            "bg-v2-state-bg-success text-v2-state-fg-success": codex.status().state === "ready",
-            "bg-v2-state-bg-warning text-v2-state-fg-warning": codex.status().state === "starting",
-            "bg-v2-background-bg-layer-01 text-v2-text-text-muted":
-              codex.status().state !== "ready" && codex.status().state !== "starting",
-          }}
-        >
-          {codex.status().state}
-        </span>
         <Show when={params.id}>
           <button
             type="button"
@@ -293,67 +318,35 @@ export function CodexPage() {
           </div>
         </div>
 
-        <div class="shrink-0 px-4 pb-4">
-          <div class="mx-auto max-w-[820px] rounded-2xl border border-v2-border-border-base bg-v2-background-bg-layer-01 p-2 shadow-[var(--v2-elevation-raised)]">
-            <Show when={!params.id}>
-              <div class="px-2 pt-1 pb-2 flex items-center gap-2">
-                <Icon name="folder" size="small" class="text-v2-icon-icon-muted" />
-                <select
-                  class="min-w-0 flex-1 bg-transparent text-12-medium text-v2-text-text-base outline-none"
-                  value={state.cwd}
-                  onChange={(event) => setState("cwd", event.currentTarget.value)}
-                >
-                  <For each={projects()}>
-                    {(project) => (
-                      <option value={project.worktree}>{project.name || shortPath(project.worktree)}</option>
-                    )}
-                  </For>
-                </select>
-              </div>
-            </Show>
-            <textarea
-              class="block min-h-20 max-h-48 w-full resize-none bg-transparent px-3 py-2 text-14-regular leading-6 text-v2-text-text-base placeholder:text-v2-text-text-muted outline-none"
-              placeholder={params.id ? "Continue this Codex task…" : "What should Codex work on?"}
-              value={state.prompt}
+        <div class="w-full shrink-0 flex flex-col items-center pb-3 pointer-events-none bg-v2-background-bg-base">
+          <div class="w-full px-3 pointer-events-auto md:max-w-200 md:mx-auto 2xl:max-w-[1000px]">
+            <PromptInputV2
+              controller={promptController}
               disabled={!codex.connected() || state.loading || state.sending}
-              onInput={(event) => setState("prompt", event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
-                event.preventDefault()
-                void send()
-              }}
+              borderUnderlay
+              addMenu={false}
+              modelControl={
+                <Show when={!params.id && projects().length > 0}>
+                  <PromptInputV2Select
+                    title="Choose project"
+                    class="max-w-[320px]"
+                    options={projects().map((project) => ({
+                      id: project.worktree,
+                      label: project.name || shortPath(project.worktree),
+                    }))}
+                    current={state.cwd}
+                    onSelect={(directory) => setState("cwd", directory)}
+                  />
+                </Show>
+              }
             />
-            <div class="px-2 pb-1 flex items-center justify-between">
-              <span class="text-11-regular text-v2-text-text-muted">↵ send · ⇧↵ newline</span>
-              <Show
-                when={state.sending && state.turnID}
-                fallback={
-                  <button
-                    type="button"
-                    class="size-8 rounded-lg bg-v2-background-bg-accent text-v2-text-text-inverse grid place-items-center disabled:opacity-40 active:scale-[0.97]"
-                    disabled={!state.prompt.trim() || !codex.connected() || state.sending}
-                    aria-label="Send to Codex"
-                    onClick={() => void send()}
-                  >
-                    <Icon name="arrow-up" size="small" />
-                  </button>
-                }
-              >
-                <button
-                  type="button"
-                  class="size-8 rounded-lg bg-v2-state-bg-danger text-v2-state-fg-danger grid place-items-center active:scale-[0.97]"
-                  aria-label="Stop Codex turn"
-                  onClick={() => {
-                    if (params.id && state.turnID) void codex.interrupt(params.id, state.turnID)
-                  }}
-                >
-                  <Icon name="stop" size="small" />
-                </button>
-              </Show>
-            </div>
           </div>
           <Show when={visibleError()}>
-            {(error) => <div class="mx-auto mt-2 max-w-[820px] text-12-regular text-v2-state-fg-danger">{error()}</div>}
+            {(error) => (
+              <div class="pointer-events-auto mx-auto mt-2 w-full max-w-200 px-3 text-12-regular text-v2-state-fg-danger">
+                {error()}
+              </div>
+            )}
           </Show>
         </div>
       </Show>

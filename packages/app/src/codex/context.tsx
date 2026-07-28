@@ -246,10 +246,13 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
       refresh,
       async read(threadId: string) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")
-        const result = (await platform.codex.readThread(threadId)) as { thread: CodexThread }
-        const active = result.thread.turns.findLast((turn) => turn.status === "inProgress")
+        const result = (await platform.codex.readThread(threadId)) as {
+          thread: Omit<CodexThread, "turns"> & { turns?: CodexTurn[] }
+        }
+        const thread = { ...result.thread, turns: result.thread.turns ?? [] }
+        const active = thread.turns.findLast((turn) => turn.status === "inProgress")
         if (active) markActive(threadId, active.id)
-        return result.thread
+        return thread
       },
       async start(cwd?: string) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")

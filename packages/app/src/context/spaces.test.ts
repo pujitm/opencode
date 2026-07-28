@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { DEFAULT_SPACE, DEFAULT_SPACE_ID, openCodeDraftRef, openCodeSessionRef, repairSpaces, repairSpacesView } from "./spaces"
+import {
+  DEFAULT_SPACE,
+  DEFAULT_SPACE_ID,
+  openCodeDraftRef,
+  openCodeSessionRef,
+  repairSpaces,
+  repairSpacesView,
+} from "./spaces"
 
 describe("spaces persistence repair", () => {
   test("adds the default space to older data", () => {
@@ -22,12 +29,13 @@ describe("spaces persistence repair", () => {
         "codex:1": "deleted",
         "opencode:local:2": DEFAULT_SPACE_ID,
       },
-    }) as { assignments: Record<string, string> }
+    }) as { items: Array<{ id: string; color: string }>; assignments: Record<string, string> }
 
     expect(result.assignments).toEqual({
       "codex:1": DEFAULT_SPACE_ID,
       "opencode:local:2": DEFAULT_SPACE_ID,
     })
+    expect(result.items[0]?.color).toBe(DEFAULT_SPACE.color)
   })
 
   test("drops malformed spaces without losing valid ones", () => {

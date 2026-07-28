@@ -116,9 +116,14 @@ export function registerIpcHandlers(deps: Deps) {
       })
     },
   )
-  ipcMain.handle("codex-thread-read", (_event: IpcMainInvokeEvent, threadId: string) =>
-    deps.codex.request("thread/read", { threadId: requireCodexID(threadId), includeTurns: true }),
-  )
+  ipcMain.handle("codex-thread-read", async (_event: IpcMainInvokeEvent, threadId: string) => {
+    const id = requireCodexID(threadId)
+    return deps.codex.request("thread/read", { threadId: id, includeTurns: true }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!message.includes("not materialized yet") && !message.includes("before first user message")) throw error
+      return deps.codex.request("thread/read", { threadId: id, includeTurns: false })
+    })
+  })
   ipcMain.handle("codex-thread-start", (_event: IpcMainInvokeEvent, cwd?: string) =>
     deps.codex.request("thread/start", {
       cwd: requireCodexCwd(cwd),

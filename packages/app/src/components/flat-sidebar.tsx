@@ -1,4 +1,5 @@
 import { Avatar } from "@opencode-ai/ui/v2/avatar-v2"
+import { Icon as LegacyIcon } from "@opencode-ai/ui/icon"
 import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
 import { MenuV2 } from "@opencode-ai/ui/v2/menu-v2"
@@ -12,7 +13,7 @@ import { codexThreadRef, openCodeDraftRef, openCodeSessionRef, useSpaces, type S
 import { tabHref, tabKey, useTabs, type Tab } from "@/context/tabs"
 import { SessionTabAvatar } from "@/pages/layout/session-tab-avatar"
 
-type Scope = "today" | "pinned" | "all"
+type Scope = "recent" | "pinned" | "all"
 
 type FlatTask = {
   id: string
@@ -23,6 +24,7 @@ type FlatTask = {
   detail: string
   active: boolean
   working: boolean
+  recency: number
   runtime: "OpenCode" | "Codex"
   tab?: Tab
   thread?: CodexThread
@@ -76,7 +78,7 @@ export function FlatSidebar() {
   const server = useServer()
   const navigate = useNavigate()
   const location = useLocation()
-  const [scope, setScope] = createSignal<Scope>("today")
+  const [scope, setScope] = createSignal<Scope>("recent")
   const [expanded, setExpanded] = createStore<Record<string, boolean>>({})
   const [sidebarState, setSidebarState] = createStore({ renaming: false, name: "" })
 
@@ -86,7 +88,7 @@ export function FlatSidebar() {
       .find((project) => directory === project.worktree || directory.startsWith(`${project.worktree}/`))
 
   const openCodeTasks = createMemo<FlatTask[]>(() =>
-    tabs.store.map((tab) => {
+    tabs.store.map((tab, index) => {
       const info = tabs.info[tabKey(tab)]
       const directory = tab.type === "draft" ? tab.directory : info?.directory || ""
       const active =
@@ -102,6 +104,7 @@ export function FlatSidebar() {
         detail: `${leaf(directory)} · OpenCode`,
         active,
         working: false,
+        recency: active ? Number.MAX_SAFE_INTEGER : tabs.store.length - index,
         runtime: "OpenCode" as const,
         tab,
         onSelect: () => tabs.select(tab),
@@ -114,7 +117,6 @@ export function FlatSidebar() {
       .threads()
       .slice()
       .sort((a, b) => (b.recencyAt ?? b.updatedAt) - (a.recencyAt ?? a.updatedAt))
-      .slice(0, 12)
       .map((thread) => {
         const repository = repositoryName(thread.gitInfo?.repositoryUrl) || workspaceName(thread.cwd)
         return {
@@ -126,6 +128,7 @@ export function FlatSidebar() {
           detail: `${leaf(thread.cwd)} · Codex`,
           active: location.pathname === `/codex/${thread.id}`,
           working: Boolean(codex.activeTurn(thread.id)),
+          recency: thread.recencyAt ?? thread.updatedAt,
           runtime: "Codex" as const,
           thread,
           onSelect: () => navigate(`/codex/${thread.id}`),
@@ -134,10 +137,17 @@ export function FlatSidebar() {
   )
 
   const allTasks = createMemo(() => [...openCodeTasks(), ...codexTasks()])
+  const spaceTasks = createMemo(() => allTasks().filter((task) => spaces.belongs(task.id)))
+  const recentTasks = createMemo(() =>
+    spaceTasks()
+      .slice()
+      .sort((a, b) => Number(b.active) - Number(a.active) || b.recency - a.recency)
+      .slice(0, 12),
+  )
   const visibleTasks = createMemo(() => {
     if (scope() === "pinned") return []
-    if (scope() === "all") return allTasks()
-    return allTasks().filter((task) => spaces.belongs(task.id))
+    if (scope() === "all") return spaceTasks()
+    return recentTasks()
   })
   const groups = createMemo<TaskGroup[]>(() => {
     const result = new Map<string, TaskGroup>()
@@ -166,8 +176,10 @@ export function FlatSidebar() {
 
   const openSpace = (space: Space) => {
     spaces.select(space.id)
-    setScope("today")
-    const task = allTasks().find((item) => spaces.belongs(item.id, space.id))
+    setScope("recent")
+    const task = allTasks()
+      .filter((item) => spaces.belongs(item.id, space.id))
+      .sort((a, b) => Number(b.active) - Number(a.active) || b.recency - a.recency)[0]
     if (task) task.onSelect()
     else navigate("/")
   }
@@ -192,9 +204,7 @@ export function FlatSidebar() {
       layout.home.selection().directory ||
       layout.projects.list()[0]?.worktree
     if (location.pathname.startsWith("/codex")) {
-      const thread = await codex.start(directory)
-      spaces.assign(codexThreadRef(thread.id), spaces.active().id)
-      navigate(`/codex/${thread.id}`)
+      navigate("/codex")
       return
     }
     if (!directory) {
@@ -210,68 +220,95 @@ export function FlatSidebar() {
       class="hidden md:flex h-full min-h-0 w-(--flat-sidebar-width) shrink-0 flex-col bg-v2-background-bg-deep text-v2-text-text-base"
       aria-label="Spaces and tasks"
     >
-      <div class="relative border-b border-v2-border-border-base p-2">
-        <div class="flex items-center gap-1">
-          <MenuV2 placement="bottom-start" gutter={6} sameWidth>
+      <div class="relative h-14 shrink-0 border-b border-v2-border-border-muted px-2">
+        <div class="flex h-full items-center">
+          <MenuV2 placement="bottom-start" gutter={2}>
             <MenuV2.Trigger
-              class="group min-w-0 flex-1 rounded-lg px-2 py-2 text-left hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none data-[expanded]:bg-v2-overlay-simple-overlay-pressed"
+              class="group h-10 min-w-0 flex-1 rounded-lg px-[9px] text-left hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
               aria-label="Switch space"
             >
-              <div class="flex min-w-0 items-center gap-2.5">
+              <div class="flex min-w-0 items-center gap-[9px]">
                 <Avatar
                   fallback={spaceInitials(spaces.active().name)}
                   kind="org"
-                  size="normal"
                   background={spaces.active().color}
                   foreground="#ffffff"
                   class="shrink-0"
+                  style={{ width: "24px", height: "24px", "border-radius": "7px" }}
                 />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-15-medium">{spaces.active().name}</div>
-                  <div class="font-mono text-11-regular text-v2-text-text-faint">
-                    {allTasks().filter((task) => spaces.belongs(task.id)).length} active tasks
+                <div class="min-w-0 flex-1 flex flex-col gap-px">
+                  <div class="truncate text-[14px] font-medium leading-[17px]">{spaces.active().name}</div>
+                  <div class="font-mono text-[9px] leading-[11px] text-v2-text-text-faint">
+                    {spaceTasks().length} active tasks
                   </div>
                 </div>
-                <IconV2 name="chevron-down" class="shrink-0 text-v2-icon-icon-muted" />
+                <span class="grid size-[18px] shrink-0 place-items-center">
+                  <IconV2 name="chevron-down" size="small" class="text-v2-icon-icon-muted" />
+                </span>
               </div>
             </MenuV2.Trigger>
             <MenuV2.Portal>
-              <MenuV2.Content class="max-h-[min(420px,calc(100vh-140px))] w-[calc(var(--flat-sidebar-width)-16px)] overflow-y-auto">
+              <MenuV2.Content
+                class="max-h-[min(420px,calc(100vh-140px))] overflow-y-auto"
+                style={{
+                  width: "calc(var(--kb-popper-anchor-width) + 20px)",
+                  padding: "6px",
+                  "border-radius": "8px",
+                  background: "#242424",
+                  border: "1px solid #3a3a3a",
+                  "box-shadow": "0 12px 24px #00000061, 0 2px 6px #0000003d",
+                }}
+              >
                 <MenuV2.Group>
-                  <MenuV2.GroupLabel>Spaces</MenuV2.GroupLabel>
-                  <For each={spaces.list()}>
-                    {(space, index) => (
-                      <MenuV2.Item
-                        shortcut={index() < 9 ? `⌘${index() + 1}` : undefined}
-                        onSelect={() => openSpace(space)}
-                      >
-                        <span class="flex min-w-0 items-center gap-2.5">
-                          <Avatar
-                            fallback={spaceInitials(space.name)}
-                            kind="org"
-                            size="normal"
-                            background={space.color}
-                            foreground="#ffffff"
-                          />
-                          <span class="min-w-0 flex-1">
-                            <span class="block truncate text-13-medium">{space.name}</span>
-                            <span class="block font-mono text-11-regular text-v2-text-text-faint">
-                              {allTasks().filter((task) => spaces.belongs(task.id, space.id)).length} active tasks
+                  <MenuV2.GroupLabel class="!h-6 !px-2 !text-[10px] !leading-3 !tracking-[0.06em]">
+                    Spaces
+                  </MenuV2.GroupLabel>
+                  <MenuV2.RadioGroup
+                    value={spaces.active().id}
+                    onChange={(id) => {
+                      const space = spaces.list().find((item) => item.id === id)
+                      if (space) openSpace(space)
+                    }}
+                  >
+                    <For each={spaces.list()}>
+                      {(space, index) => (
+                        <MenuV2.RadioItem
+                          value={space.id}
+                          closeOnSelect
+                          shortcut={spaces.active().id !== space.id && index() < 9 ? `⌘${index() + 1}` : undefined}
+                          class="!h-[38px] !rounded-md !px-2 [--menu-v2-accent:#fab283] [&[data-checked]]:!bg-[#2e2e2e]"
+                          style={{ "--menu-v2-accent": "#fab283" }}
+                        >
+                          <span class="flex min-w-0 flex-1 items-center gap-2">
+                            <span class="grid w-7 shrink-0 place-items-start">
+                              <Avatar
+                                fallback={spaceInitials(space.name)}
+                                kind="org"
+                                size="normal"
+                                background={space.color}
+                                foreground="#ffffff"
+                                style={{ "border-radius": "6px" }}
+                              />
+                            </span>
+                            <span class="min-w-0 flex-1">
+                              <span class="block truncate text-[12px] font-medium leading-4">{space.name}</span>
+                              <span class="block font-mono text-[9px] leading-3 text-v2-text-text-faint">
+                                {allTasks().filter((task) => spaces.belongs(task.id, space.id)).length} active tasks
+                              </span>
                             </span>
                           </span>
-                          <Show when={spaces.active().id === space.id}>
-                            <IconV2 name="check" class="text-v2-icon-icon-accent" />
-                          </Show>
-                        </span>
-                      </MenuV2.Item>
-                    )}
-                  </For>
+                        </MenuV2.RadioItem>
+                      )}
+                    </For>
+                  </MenuV2.RadioGroup>
                 </MenuV2.Group>
-                <MenuV2.Separator />
-                <MenuV2.Item onSelect={createSpace}>
-                  <span class="flex items-center gap-2">
-                    <IconV2 name="plus" />
-                    Create new space
+                <MenuV2.Separator class="!mx-0 !my-0 !w-full !bg-[#3a3a3a]" />
+                <MenuV2.Item class="!h-[34px] !rounded-md !px-2" onSelect={createSpace}>
+                  <span class="flex items-center">
+                    <span class="grid w-7 shrink-0 place-items-start">
+                      <IconV2 name="plus" />
+                    </span>
+                    <span class="text-[12px] leading-4">Create new space</span>
                   </span>
                 </MenuV2.Item>
               </MenuV2.Content>
@@ -280,10 +317,10 @@ export function FlatSidebar() {
 
           <MenuV2 placement="bottom-end" gutter={6}>
             <MenuV2.Trigger
-              class="size-8 shrink-0 rounded-lg grid place-items-center text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none data-[expanded]:bg-v2-overlay-simple-overlay-pressed"
+              class="size-7 shrink-0 rounded-md grid place-items-center text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none data-[expanded]:bg-v2-overlay-simple-overlay-pressed"
               aria-label="Space actions"
             >
-              <IconV2 name="outline-dots" />
+              <IconV2 name="outline-dots" size="small" />
             </MenuV2.Trigger>
             <MenuV2.Portal>
               <MenuV2.Content>
@@ -297,18 +334,18 @@ export function FlatSidebar() {
           </MenuV2>
         </div>
         <Show when={sidebarState.renaming}>
-          <div class="absolute inset-0 z-10 flex items-center gap-2 bg-v2-background-bg-deep p-2">
+          <div class="absolute inset-0 z-10 flex items-center gap-[9px] bg-v2-background-bg-deep px-[17px]">
             <Avatar
               fallback={spaceInitials(spaces.active().name)}
               kind="org"
-              size="normal"
               background={spaces.active().color}
               foreground="#ffffff"
               class="shrink-0"
+              style={{ width: "24px", height: "24px", "border-radius": "7px" }}
             />
             <input
               ref={(element) => queueMicrotask(() => element.select())}
-              class="h-8 min-w-0 flex-1 rounded-lg border border-v2-border-border-focus bg-v2-background-bg-layer-01 px-2 text-13-medium text-v2-text-text-base outline-none"
+              class="h-8 min-w-0 flex-1 rounded-md border border-v2-border-border-focus bg-v2-background-bg-layer-01 px-2 text-13-medium text-v2-text-text-base outline-none"
               value={sidebarState.name}
               aria-label="Space name"
               onInput={(event) => setSidebarState("name", event.currentTarget.value)}
@@ -335,11 +372,11 @@ export function FlatSidebar() {
       <div class="flex-1 min-h-0 overflow-y-auto px-2 py-3">
         <SidebarSection label="Quick access">
           <QuickAccessRow
-            icon="status"
-            label="Today"
-            count={allTasks().filter((task) => spaces.belongs(task.id)).length}
-            active={scope() === "today"}
-            onSelect={() => setScope("today")}
+            icon="reset"
+            label="Recents"
+            count={recentTasks().length}
+            active={scope() === "recent"}
+            onSelect={() => setScope("recent")}
           />
           <QuickAccessRow
             icon="review"
@@ -351,7 +388,7 @@ export function FlatSidebar() {
           <QuickAccessRow
             icon="menu"
             label="All tasks"
-            count={allTasks().length}
+            count={spaceTasks().length}
             active={scope() === "all"}
             onSelect={() => setScope("all")}
           />
@@ -383,23 +420,37 @@ export function FlatSidebar() {
         </SidebarSection>
       </div>
 
-      <div class="h-12 shrink-0 border-t border-v2-border-border-base px-3 flex items-center gap-2">
-        <div
-          class="size-1.5 rounded-full"
-          classList={{
-            "bg-v2-state-fg-success": codex.status().state === "ready",
-            "bg-v2-state-fg-warning": codex.status().state === "starting",
-            "bg-v2-icon-icon-muted": !["ready", "starting"].includes(codex.status().state),
-          }}
-          title={`Codex runtime: ${codex.status().state}`}
-        />
-        <span class="min-w-0 flex-1 truncate text-11-regular text-v2-text-text-faint">
-          Codex {codex.status().state}
-        </span>
+      <div class="h-11 shrink-0 border-t border-v2-border-border-muted px-2.5 flex items-center">
         <IconButtonV2
           type="button"
           variant="ghost-muted"
-          size="normal"
+          size="large"
+          icon={<LegacyIcon name="trash" size="small" />}
+          disabled={spaces.active().id === "inbox"}
+          onClick={() => spaces.remove(spaces.active().id)}
+          aria-label="Delete current space"
+        />
+        <div class="min-w-0 flex-1 flex items-center justify-center gap-[7px]" aria-label="Spaces">
+          <For each={spaces.list()}>
+            {(space) => (
+              <button
+                type="button"
+                class="shrink-0 rounded-full bg-[#505050]"
+                classList={{
+                  "size-[7px] bg-v2-text-text-base shadow-[0_0_0_2px_#ededed14]": spaces.active().id === space.id,
+                  "size-[5px]": spaces.active().id !== space.id,
+                }}
+                onClick={() => openSpace(space)}
+                aria-label={`Switch to ${space.name}`}
+                aria-current={spaces.active().id === space.id ? "page" : undefined}
+              />
+            )}
+          </For>
+        </div>
+        <IconButtonV2
+          type="button"
+          variant="ghost-muted"
+          size="large"
           icon={<IconV2 name="plus" />}
           onClick={() => void createTask()}
           aria-label="Create task"
@@ -412,7 +463,7 @@ export function FlatSidebar() {
 function SidebarSection(props: { label: string; action?: JSX.Element; children: JSX.Element }) {
   return (
     <section class="mb-4">
-      <div class="h-7 px-2 flex items-center justify-between text-11-medium uppercase tracking-[0.08em] text-v2-text-text-faint">
+      <div class="h-5 px-2 flex items-center justify-between text-11-medium uppercase tracking-[0.06em] text-v2-text-text-faint">
         <span>{props.label}</span>
         <Show when={props.action}>
           <span class="text-v2-icon-icon-muted">{props.action}</span>
@@ -424,7 +475,7 @@ function SidebarSection(props: { label: string; action?: JSX.Element; children: 
 }
 
 function QuickAccessRow(props: {
-  icon: "status" | "review" | "menu"
+  icon: "reset" | "review" | "menu"
   label: string
   count: number
   active: boolean
@@ -433,13 +484,15 @@ function QuickAccessRow(props: {
   return (
     <button
       type="button"
-      class="h-9 w-full rounded-lg px-2 flex items-center gap-2.5 text-left text-13-regular text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover active:scale-[0.99]"
-      classList={{ "bg-v2-overlay-simple-overlay-pressed text-v2-text-text-base": props.active }}
+      class="h-8 w-full rounded-md px-2 flex items-center text-left text-13-regular text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover"
+      classList={{ "text-v2-text-text-base": props.active }}
       onClick={props.onSelect}
     >
-      <IconV2 name={props.icon} class="text-v2-icon-icon-muted" />
+      <span class="grid w-5 shrink-0 place-items-start">
+        <IconV2 name={props.icon} size="small" class="text-v2-icon-icon-muted" />
+      </span>
       <span class="min-w-0 flex-1 truncate">{props.label}</span>
-      <span class="font-mono text-11-regular text-v2-text-text-faint">{props.count}</span>
+      <span class="w-[22px] shrink-0 text-right font-mono text-11-regular text-v2-text-text-faint">{props.count}</span>
     </button>
   )
 }

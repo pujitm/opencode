@@ -39,6 +39,7 @@ export type PromptInputV2Props = {
   borderUnderlay?: boolean
   class?: string
   modelControl?: JSX.Element
+  addMenu?: boolean
   attachKeybind?: string[]
   attachShortcut?: string
 }
@@ -196,20 +197,22 @@ export function PromptInputV2(props: PromptInputV2Props) {
             inert={state.mode === "shell" ? true : undefined}
             style={buttons()}
           >
-            <PromptInputV2AddMenu
-              disabled={state.mode === "shell"}
-              title="Add images and files"
-              keybind={props.attachKeybind ?? ["Mod", "U"]}
-              attachLabel="Images and files"
-              attachShortcut={props.attachShortcut ?? "Mod+U"}
-              commandsLabel="Commands"
-              contextLabel="Context"
-              shellLabel="Shell command"
-              onAttach={props.controller.attach}
-              onCommands={props.controller.openCommands}
-              onContext={props.controller.openContext}
-              onShell={props.controller.openShell}
-            />
+            <Show when={props.addMenu !== false}>
+              <PromptInputV2AddMenu
+                disabled={state.mode === "shell"}
+                title="Add images and files"
+                keybind={props.attachKeybind ?? ["Mod", "U"]}
+                attachLabel="Images and files"
+                attachShortcut={props.attachShortcut ?? "Mod+U"}
+                commandsLabel="Commands"
+                contextLabel="Context"
+                shellLabel="Shell command"
+                onAttach={props.controller.attach}
+                onCommands={props.controller.openCommands}
+                onContext={props.controller.openContext}
+                onShell={props.controller.openShell}
+              />
+            </Show>
             <Show when={view.agent}>
               {(control) => (
                 <PromptInputV2ConfiguredSelect title="Choose agent" keybind={["Mod", "."]} control={control()} />

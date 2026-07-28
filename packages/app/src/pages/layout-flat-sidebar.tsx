@@ -20,7 +20,7 @@ export default function FlatSidebarLayout(props: ParentProps) {
     <div
       class="relative flex-1 min-h-0 min-w-0 flex flex-col select-none bg-v2-background-bg-deep [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
       style={{
-        "--flat-sidebar-width": "clamp(280px, 20vw, 352px)",
+        "--flat-sidebar-width": "276px",
         "padding-top": "env(safe-area-inset-top, 0px)",
         "padding-bottom": "env(safe-area-inset-bottom, 0px)",
       }}
@@ -30,10 +30,8 @@ export default function FlatSidebarLayout(props: ParentProps) {
       <FlatTitlebar />
       <main class="flex-1 min-h-0 min-w-0 overflow-hidden flex contain-strict">
         <FlatSidebar />
-        <div class="flex-1 min-h-0 min-w-0 p-2 pl-0">
-          <div class="h-full min-h-0 min-w-0 overflow-hidden rounded-xl border border-v2-border-border-base bg-v2-background-bg-base flex flex-col">
-            <Suspense>{props.children}</Suspense>
-          </div>
+        <div class="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">
+          <Suspense>{props.children}</Suspense>
         </div>
       </main>
       {import.meta.env.DEV && state.debugTools && <DebugBar inline />}
