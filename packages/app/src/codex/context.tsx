@@ -2,7 +2,14 @@ import { createSimpleContext } from "@opencode-ai/ui/context"
 import { createMemo, onCleanup, onMount } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
-import type { CodexRpcMessage, CodexRuntimeEvent, CodexRuntimeStatus } from "./types"
+import type {
+  CodexModelSelection,
+  CodexRpcMessage,
+  CodexRuntimeModel,
+  CodexRuntimeEvent,
+  CodexRuntimeStatus,
+  CodexTurnInput,
+} from "./types"
 
 export type CodexThreadItem = {
   type: string
@@ -73,6 +80,7 @@ const disconnected: CodexRuntimeStatus = { state: "idle" }
 type CodexState = {
   status: CodexRuntimeStatus
   threads: CodexThread[]
+  models: CodexRuntimeModel[]
   events: SequencedEvent[]
   approvals: PendingApproval[]
   userInputs: CodexUserInputRequest[]
@@ -89,6 +97,7 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
     const [store, setStore] = createStore<CodexState>({
       status: disconnected,
       threads: [],
+      models: [],
       events: [],
       approvals: [],
       userInputs: [],
@@ -124,6 +133,11 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
         })
       if (result?.data) setStore("threads", reconcile(result.data))
       setStore("loading", false)
+    }
+    const refreshModels = async () => {
+      if (!platform.codex) return
+      const result = (await platform.codex.listModels()) as { data?: CodexRuntimeModel[] }
+      if (result.data) setStore("models", reconcile(result.data))
     }
 
     const record = (event: CodexRuntimeEvent) => {
@@ -217,7 +231,7 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
         })
         .then((status) => {
           if (status) setStore("status", reconcile(status))
-          if (status?.state === "ready") return refresh()
+          if (status?.state === "ready") return Promise.all([refresh(), refreshModels()])
         })
         .catch((error) => {
           setStore("status", {
@@ -233,6 +247,7 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
       status: createMemo(() => store.status),
       connected,
       threads: createMemo(() => store.threads),
+      models: createMemo(() => store.models),
       events: createMemo(() => store.events),
       approvals: createMemo(() => store.approvals),
       userInputs: createMemo(() => store.userInputs),
@@ -244,6 +259,7 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
       loading: createMemo(() => store.loading),
       error: createMemo(() => store.error),
       refresh,
+      refreshModels,
       async read(threadId: string) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")
         const result = (await platform.codex.readThread(threadId)) as {
@@ -254,20 +270,25 @@ export const { use: useCodex, provider: CodexProvider } = createSimpleContext({
         if (active) markActive(threadId, active.id)
         return thread
       },
-      async start(cwd?: string) {
+      async start(cwd?: string, selection?: CodexModelSelection) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")
-        const result = (await platform.codex.startThread(cwd)) as { thread: CodexThread }
+        const result = (await platform.codex.startThread(cwd, selection)) as { thread: CodexThread }
         return result.thread
       },
-      async resume(threadId: string) {
+      async resume(threadId: string, selection?: CodexModelSelection) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")
-        const result = (await platform.codex.resumeThread(threadId)) as { thread: CodexThread }
+        const result = (await platform.codex.resumeThread(threadId, selection)) as { thread: CodexThread }
         return result.thread
       },
-      async turn(threadId: string, text: string, cwd?: string) {
+      async turn(
+        threadId: string,
+        input: CodexTurnInput[],
+        cwd?: string,
+        selection?: CodexModelSelection,
+      ) {
         if (!platform.codex) throw new Error("Codex runtime is unavailable")
         markActive(threadId)
-        const result = (await platform.codex.startTurn(threadId, text, cwd).catch((error) => {
+        const result = (await platform.codex.startTurn(threadId, input, cwd, selection).catch((error) => {
           clearActive(threadId)
           throw error
         })) as { turn: CodexTurn }

@@ -4,6 +4,7 @@ import { basename, isAbsolute } from "node:path"
 import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, shell } from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@opencode-ai/app/desktop-menu"
+import type { CodexModelSelection, CodexTurnInput } from "@opencode-ai/app/codex/types"
 
 import type { FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
@@ -116,6 +117,12 @@ export function registerIpcHandlers(deps: Deps) {
       })
     },
   )
+  ipcMain.handle("codex-model-list", () =>
+    deps.codex.request("model/list", {
+      limit: 100,
+      includeHidden: false,
+    }),
+  )
   ipcMain.handle("codex-thread-read", async (_event: IpcMainInvokeEvent, threadId: string) => {
     const id = requireCodexID(threadId)
     return deps.codex.request("thread/read", { threadId: id, includeTurns: true }).catch((error) => {
@@ -124,29 +131,51 @@ export function registerIpcHandlers(deps: Deps) {
       return deps.codex.request("thread/read", { threadId: id, includeTurns: false })
     })
   })
-  ipcMain.handle("codex-thread-start", (_event: IpcMainInvokeEvent, cwd?: string) =>
-    deps.codex.request("thread/start", {
-      cwd: requireCodexCwd(cwd),
-      serviceName: "opencode_arc",
-      approvalPolicy: CODEX_APPROVAL_POLICY,
-    }),
+  ipcMain.handle(
+    "codex-thread-start",
+    (_event: IpcMainInvokeEvent, cwd?: string, selection?: CodexModelSelection) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("thread/start", {
+        cwd: requireCodexCwd(cwd),
+        model: model?.model,
+        modelProvider: model?.modelProvider,
+        serviceName: "opencode_arc",
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
   )
-  ipcMain.handle("codex-thread-resume", (_event: IpcMainInvokeEvent, threadId: string) =>
-    deps.codex.request("thread/resume", {
-      threadId: requireCodexID(threadId),
-      approvalPolicy: CODEX_APPROVAL_POLICY,
-    }),
+  ipcMain.handle(
+    "codex-thread-resume",
+    (_event: IpcMainInvokeEvent, threadId: string, selection?: CodexModelSelection) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("thread/resume", {
+        threadId: requireCodexID(threadId),
+        model: model?.model,
+        modelProvider: model?.modelProvider,
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
   )
-  ipcMain.handle("codex-turn-start", (_event: IpcMainInvokeEvent, threadId: string, text: string, cwd?: string) => {
-    if (typeof text !== "string" || text.trim().length === 0) throw new Error("Codex prompt cannot be empty")
-    if (text.length > 1_000_000) throw new Error("Codex prompt is too large")
-    return deps.codex.request("turn/start", {
-      threadId: requireCodexID(threadId),
-      input: [{ type: "text", text, text_elements: [] }],
-      cwd: requireCodexCwd(cwd),
-      approvalPolicy: CODEX_APPROVAL_POLICY,
-    })
-  })
+  ipcMain.handle(
+    "codex-turn-start",
+    (
+      _event: IpcMainInvokeEvent,
+      threadId: string,
+      input: CodexTurnInput[],
+      cwd?: string,
+      selection?: CodexModelSelection,
+    ) => {
+      const model = requireCodexModelSelection(selection)
+      return deps.codex.request("turn/start", {
+        threadId: requireCodexID(threadId),
+        input: requireCodexTurnInput(input),
+        cwd: requireCodexCwd(cwd),
+        model: model?.model,
+        effort: model?.effort,
+        approvalPolicy: CODEX_APPROVAL_POLICY,
+      })
+    },
+  )
   ipcMain.handle("codex-turn-interrupt", (_event: IpcMainInvokeEvent, threadId: string, turnId: string) =>
     deps.codex.request("turn/interrupt", { threadId: requireCodexID(threadId), turnId: requireCodexID(turnId) }),
   )
@@ -387,6 +416,63 @@ function requireCodexCwd(value?: string) {
   if (value === undefined) return
   if (typeof value !== "string" || !isAbsolute(value)) throw new Error("Codex working directory must be absolute")
   return value
+}
+
+function requireCodexModelSelection(value: unknown): CodexModelSelection | undefined {
+  if (value === undefined) return
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Codex model selection")
+  const selection = value as Record<string, unknown>
+  const read = (key: "model" | "modelProvider" | "effort") => {
+    const item = selection[key]
+    if (item === undefined) return
+    if (typeof item !== "string" || item.length === 0 || item.length > 200) {
+      throw new Error("Invalid Codex model selection")
+    }
+    return item
+  }
+  return {
+    model: read("model"),
+    modelProvider: read("modelProvider"),
+    effort: read("effort"),
+  }
+}
+
+function requireCodexTurnInput(value: unknown) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) throw new Error("Invalid Codex prompt")
+  let textLength = 0
+  let meaningful = false
+  const result = value.map((item): Record<string, unknown> => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Invalid Codex prompt item")
+    const input = item as Record<string, unknown>
+    if (input.type === "text") {
+      if (typeof input.text !== "string") throw new Error("Invalid Codex prompt text")
+      textLength += input.text.length
+      if (textLength > 1_000_000) throw new Error("Codex prompt is too large")
+      if (input.text.trim()) meaningful = true
+      return { type: "text", text: input.text, text_elements: [] }
+    }
+    if (input.type === "localImage") {
+      if (typeof input.path !== "string" || !isAbsolute(input.path) || input.path.length > 10_000) {
+        throw new Error("Invalid Codex image path")
+      }
+      meaningful = true
+      return { type: "localImage", path: input.path }
+    }
+    if (input.type === "image") {
+      if (
+        typeof input.url !== "string" ||
+        input.url.length > 20_000_000 ||
+        (!input.url.startsWith("data:image/") && !input.url.startsWith("https://") && !input.url.startsWith("http://"))
+      ) {
+        throw new Error("Invalid Codex image URL")
+      }
+      meaningful = true
+      return { type: "image", url: input.url }
+    }
+    throw new Error("Unsupported Codex prompt item")
+  })
+  if (!meaningful) throw new Error("Codex prompt cannot be empty")
+  return result
 }
 
 function requireCodexAnswers(value: unknown) {

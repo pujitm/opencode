@@ -1,14 +1,9 @@
-import {
-  PromptInputV2,
-  PromptInputV2Select,
-  type PromptInputV2PersistedState,
-} from "@opencode-ai/session-ui/v2/prompt-input"
-import { createPromptInputV2Controller } from "@opencode-ai/session-ui/v2/prompt-input/interaction"
-import { createPromptInputV2Store } from "@opencode-ai/session-ui/v2/prompt-input/store"
 import { Icon } from "@opencode-ai/ui/icon"
+import type { Model, Provider } from "@opencode-ai/sdk/v2/client"
 import { useNavigate, useParams } from "@solidjs/router"
 import { createEffect, createMemo, For, Show, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
+import type { CodexModelSelection, CodexTurnInput } from "@/codex/types"
 import {
   eventThreadID,
   useCodex,
@@ -16,71 +11,207 @@ import {
   type CodexThreadItem,
   type CodexUserInputRequest,
 } from "@/codex/context"
+import { PromptInput, type PromptInputControls } from "@/components/prompt-input"
+import { CommentsProvider } from "@/context/comments"
+import { FileProvider } from "@/context/file"
 import { useLayout } from "@/context/layout"
+import { LocalProvider, useLocal, type ModelSelection } from "@/context/local"
 import { usePlatform } from "@/context/platform"
+import { PromptProvider, usePrompt, type ContentPart } from "@/context/prompt"
+import { SDKProvider } from "@/context/sdk"
 import { codexThreadRef, useSpaces } from "@/context/spaces"
 
 export function CodexPage() {
   const params = useParams<{ id?: string }>()
   const codex = useCodex()
-  const spaces = useSpaces()
   const layout = useLayout()
+  const directory = createMemo(
+    () =>
+      codex.threads().find((thread) => thread.id === params.id)?.cwd ||
+      layout.home.selection().directory ||
+      layout.projects.list()[0]?.worktree,
+  )
+
+  return (
+    <Show
+      when={directory()}
+      keyed
+      fallback={
+        <div class="flex-1 grid place-items-center p-8 text-center text-v2-text-text-muted">
+          Open a project to start a Codex task.
+        </div>
+      }
+    >
+      {(cwd) => (
+        <SDKProvider directory={cwd}>
+          <LocalProvider>
+            <FileProvider>
+              <PromptProvider>
+                <CommentsProvider>
+                  <CodexPageContent cwd={cwd} />
+                </CommentsProvider>
+              </PromptProvider>
+            </FileProvider>
+          </LocalProvider>
+        </SDKProvider>
+      )}
+    </Show>
+  )
+}
+
+function CodexPageContent(props: { cwd: string }) {
+  const params = useParams<{ id?: string }>()
+  const codex = useCodex()
+  const spaces = useSpaces()
+  const local = useLocal()
+  const prompt = usePrompt()
   const platform = usePlatform()
   const navigate = useNavigate()
   const [state, setState] = createStore({
     thread: undefined as CodexThread | undefined,
-    cwd: "",
+    cwd: props.cwd,
     loading: false,
     sending: false,
     stream: "",
     turnID: undefined as string | undefined,
     error: undefined as string | undefined,
-  })
-  const [promptState, setPromptState] = createStore<PromptInputV2PersistedState>({
-    prompt: [{ type: "text", content: "", start: 0, end: 0 }],
-    cursor: 0,
-    context: { items: [] },
-  })
-  const promptStore = createPromptInputV2Store([promptState, setPromptState])
-  const promptController = createPromptInputV2Controller({
-    store: [promptState, setPromptState],
-    identity: () => params.id,
-    commands: () => [],
-    context: () => [],
-    searchContextFiles: () => [],
-    view: {
-      placeholder: () => (params.id ? "Continue this Codex task…" : "What should Codex work on?"),
-      submit: {
-        stopping: () => state.sending && Boolean(state.turnID),
-        working: () => state.sending,
-        onSubmit: () => void send(),
-        onStop: () => {
-          if (params.id && state.turnID) void codex.interrupt(params.id, state.turnID)
-        },
-      },
-    },
+    modelID: undefined as string | undefined,
+    effort: undefined as string | undefined,
   })
   let eventSequence = 0
   let loadVersion = 0
 
-  const projects = createMemo(() => layout.projects.list())
+  const modelItems = createMemo<Array<Model & { provider: Provider; latest: boolean }>>(() => {
+    const provider: Provider = {
+      id: "openai",
+      name: "OpenAI Codex",
+      source: "api",
+      env: [],
+      options: {},
+      models: {},
+    }
+    return codex.models().map((model) => ({
+      id: model.model,
+      providerID: provider.id,
+      api: { id: model.model, url: "", npm: "" },
+      name: model.displayName,
+      family: "codex",
+      capabilities: {
+        temperature: false,
+        reasoning: model.supportedReasoningEfforts.length > 0,
+        attachment: model.inputModalities.includes("image"),
+        toolcall: true,
+        input: {
+          text: model.inputModalities.includes("text"),
+          audio: model.inputModalities.includes("audio"),
+          image: model.inputModalities.includes("image"),
+          video: false,
+          pdf: false,
+        },
+        output: { text: true, audio: false, image: false, video: false, pdf: false },
+        interleaved: false,
+      },
+      cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+      limit: { context: 200_000, output: 0 },
+      status: "active",
+      options: {},
+      headers: {},
+      release_date: "",
+      variants: Object.fromEntries(model.supportedReasoningEfforts.map((item) => [item.reasoningEffort, {}])),
+      provider,
+      latest: model.isDefault,
+    }))
+  })
+  const modelSelection = {
+    ready: local.model.ready,
+    current: () => modelItems().find((model) => model.id === state.modelID),
+    recent: () => [],
+    list: modelItems,
+    cycle(direction: 1 | -1) {
+      const models = modelItems()
+      if (models.length === 0) return
+      const index = models.findIndex((model) => model.id === state.modelID)
+      const next = models[(Math.max(index, 0) + direction + models.length) % models.length]
+      if (next) this.set({ providerID: next.provider.id, modelID: next.id })
+    },
+    set(item: { providerID: string; modelID: string } | undefined) {
+      const model = codex.models().find((candidate) => candidate.model === item?.modelID)
+      setState({
+        modelID: model?.model,
+        effort: model?.defaultReasoningEffort,
+      })
+    },
+    visible: () => true,
+    setVisibility: () => {},
+    variant: {
+      configured: () => codex.models().find((model) => model.model === state.modelID)?.defaultReasoningEffort,
+      selected: () => state.effort,
+      current: () =>
+        state.effort ?? codex.models().find((model) => model.model === state.modelID)?.defaultReasoningEffort,
+      list: () =>
+        codex
+          .models()
+          .find((model) => model.model === state.modelID)
+          ?.supportedReasoningEfforts.map((item) => item.reasoningEffort) ?? [],
+      set: (effort: string | undefined) => setState("effort", effort),
+      cycle() {
+        const efforts = this.list()
+        if (efforts.length === 0) return
+        const index = efforts.indexOf(this.current() ?? "")
+        this.set(efforts[(Math.max(index, 0) + 1) % efforts.length])
+      },
+    },
+  } satisfies ModelSelection
+  const promptControls = createMemo<PromptInputControls>(() => ({
+    agents: {
+      available: [],
+      options: ["build"],
+      current: "build",
+      loading: false,
+      visible: true,
+      select: () => {},
+    },
+    model: {
+      selection: modelSelection,
+      paid: true,
+      loading: codex.models().length === 0,
+    },
+    session: {
+      tabs: {
+        active: () => undefined,
+        all: () => [],
+        open: () => {},
+        setActive: () => {},
+      },
+      reviewPanel: {
+        opened: () => false,
+        open: () => {},
+      },
+    },
+  }))
   const approvals = createMemo(() => codex.approvals().filter((approval) => approval.params.threadId === params.id))
   const userInputs = createMemo(() => codex.userInputs().filter((request) => request.threadID === params.id))
   const visibleError = createMemo(() => state.error ?? codex.error())
 
   createEffect(() => {
-    if (state.cwd || projects().length === 0) return
-    setState("cwd", projects()[0]?.worktree ?? "")
+    const models = codex.models()
+    if (models.some((model) => model.model === state.modelID)) return
+    const model = models.find((item) => item.isDefault) ?? models[0]
+    if (!model) return
+    setState({
+      modelID: model.model,
+      effort: model.defaultReasoningEffort,
+    })
   })
 
   createEffect(() => {
     const id = params.id
     const version = ++loadVersion
     const activeTurn = id ? untrack(() => codex.activeTurn(id)) : undefined
-    promptStore.reset()
+    untrack(() => prompt.reset())
     setState({
       thread: undefined,
-      cwd: "",
+      cwd: props.cwd,
       loading: Boolean(id),
       sending: activeTurn !== undefined,
       stream: "",
@@ -154,25 +285,31 @@ export function CodexPage() {
   }
 
   async function send() {
-    const prompt = promptController.value().trim()
-    if (!prompt || state.sending || state.loading) return
+    const parts = prompt.current().map((part) => ({ ...part }))
+    const input = codexTurnInput(parts)
+    if (input.length === 0 || state.sending || state.loading) return
     const routeThreadID = params.id
+    const selection: CodexModelSelection = {
+      model: state.modelID,
+      modelProvider: "openai",
+      effort: state.effort,
+    }
     if (routeThreadID) codex.markActive(routeThreadID)
-    promptStore.reset()
+    prompt.reset()
     setState({ sending: true, error: undefined, stream: "" })
 
     const thread = await (async () => {
       if (routeThreadID) {
-        return codex.resume(routeThreadID)
+        return codex.resume(routeThreadID, selection)
       }
-      const created = await codex.start(state.cwd || undefined)
+      const created = await codex.start(state.cwd || undefined, selection)
       codex.markActive(created.id)
       setState("thread", reconcile(created))
       return created
     })().catch((error) => {
       if (routeThreadID) codex.clearActive(routeThreadID)
       if (params.id === routeThreadID) {
-        promptStore.setText(prompt)
+        prompt.set(parts)
         setState({
           sending: false,
           error: error instanceof Error ? error.message : String(error),
@@ -182,10 +319,10 @@ export function CodexPage() {
     })
     if (!thread) return
 
-    const response = await codex.turn(thread.id, prompt, thread.cwd || undefined).catch((error) => {
+    const response = await codex.turn(thread.id, input, thread.cwd || undefined, selection).catch((error) => {
       codex.clearActive(thread.id)
       if (params.id === routeThreadID) {
-        promptStore.setText(prompt)
+        prompt.set(parts)
         setState({
           sending: false,
           error: error instanceof Error ? error.message : String(error),
@@ -202,6 +339,12 @@ export function CodexPage() {
       codex.markActive(thread.id, response.turn.id)
       if (params.id === thread.id) setState("turnID", response.turn.id)
     }
+  }
+
+  const abort = async () => {
+    const threadID = params.id ?? state.thread?.id
+    if (!threadID || !state.turnID) return
+    await codex.interrupt(threadID, state.turnID)
   }
 
   return (
@@ -319,26 +462,21 @@ export function CodexPage() {
         </div>
 
         <div class="w-full shrink-0 flex flex-col items-center pb-3 pointer-events-none bg-v2-background-bg-base">
-          <div class="w-full px-3 pointer-events-auto md:max-w-200 md:mx-auto 2xl:max-w-[1000px]">
-            <PromptInputV2
-              controller={promptController}
-              disabled={!codex.connected() || state.loading || state.sending}
-              borderUnderlay
-              addMenu={false}
-              modelControl={
-                <Show when={!params.id && projects().length > 0}>
-                  <PromptInputV2Select
-                    title="Choose project"
-                    class="max-w-[320px]"
-                    options={projects().map((project) => ({
-                      id: project.worktree,
-                      label: project.name || shortPath(project.worktree),
-                    }))}
-                    current={state.cwd}
-                    onSelect={(directory) => setState("cwd", directory)}
-                  />
-                </Show>
-              }
+          <div class="w-full max-w-[820px] px-5 pointer-events-auto">
+            <PromptInput
+              controls={promptControls()}
+              submission={{
+                working: () => state.sending,
+                abort,
+                handleSubmit: (event) => {
+                  event.preventDefault()
+                  if (state.sending) {
+                    void abort()
+                    return
+                  }
+                  void send()
+                },
+              }}
             />
           </div>
           <Show when={visibleError()}>
@@ -577,9 +715,21 @@ function approvalCommand(params: Record<string, unknown>) {
   return "Review the requested tool action."
 }
 
-function shortPath(path: string) {
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean)
-  return parts.at(-1) || path
+function codexTurnInput(parts: ContentPart[]): CodexTurnInput[] {
+  const text = parts
+    .filter((part) => part.type !== "image")
+    .map((part) => part.content)
+    .join("")
+  const input: CodexTurnInput[] = text.trim() ? [{ type: "text", text }] : []
+  for (const part of parts) {
+    if (part.type !== "image") continue
+    if (part.sourcePath) {
+      input.push({ type: "localImage", path: part.sourcePath })
+      continue
+    }
+    input.push({ type: "image", url: part.dataUrl })
+  }
+  return input
 }
 
 function runtimeMessage(status: ReturnType<ReturnType<typeof useCodex>["status"]>) {
